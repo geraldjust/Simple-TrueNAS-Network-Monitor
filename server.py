@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Simple TrueNAS Network Monitor v1.0.0: read-only Linux TCP monitor."""
+"""Simple TrueNAS Network Monitor v1.1.0-dev: read-only Linux TCP monitor."""
+import hardware
 import collections
 import json
 import os
@@ -12,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0-dev"
 PORT = int(os.getenv("PORT", "8090"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
@@ -43,11 +44,11 @@ def socket_counters():
     sockets = {}
     current = None
     def finish():
-        if current and current.get("sent") is not None and current.get("recv") is not None:
+        if current and (current.get("sent") is not None or current.get("recv") is not None):
             key = (current["local"], current["peer"])
             # aggregate even if several sockets have same endpoints
             a, b = sockets.get(key, (0, 0))
-            sockets[key] = (a + current["recv"], b + current["sent"])
+            sockets[key] = (a + (current["recv"] or 0), b + (current["sent"] or 0))
     for line in out.splitlines():
         match = LINE.match(line)
         if match:
@@ -137,9 +138,19 @@ def sampler():
             with LOCK: STATE["error"] = str(exc)
         time.sleep(max(0.1, 1-(time.monotonic()-start)))
 
+HW = {}
+def hardware_sampler():
+    global HW
+    while True:
+        try: HW = hardware.collect()
+        except Exception as exc: HW = {"Diagnostics":[["Collector","Error",str(exc)]]}
+        time.sleep(15)
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/hardware":
+            return self.send_payload(json.dumps(HW).encode(), "application/json; charset=utf-8")
         if parsed.path == "/api/state":
             with LOCK: payload = json.dumps(STATE).encode()
             return self.send_payload(payload, "application/json; charset=utf-8")
@@ -172,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     setup_db()
+    threading.Thread(target=hardware_sampler, daemon=True).start()
     threading.Thread(target=sampler, daemon=True).start()
     print(f"Simple TrueNAS Network Monitor v{VERSION} on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

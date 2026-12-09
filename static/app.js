@@ -56,3 +56,18 @@ $('protocol').addEventListener('change',()=>lastSample&&renderClients(lastSample
 $('sort').addEventListener('change',()=>lastSample&&renderClients(lastSample.clients));
 window.addEventListener('resize',draw);
 load();setInterval(load,1000);
+
+const tabs=["Network","Power","Hardware","PCIe Devices","Storage","Diagnostics"], icons=["↔","⚡","◈","▣","▤","⚙"];
+let activeTab="Network",hw={};
+tabs.forEach((name,i)=>{const b=document.createElement("button");b.textContent=icons[i]+" "+name;b.style.cssText="padding:12px 16px;border:1px solid #38536b;border-radius:9px;background:#203447;color:#bde2ff;cursor:pointer;font:inherit";b.onclick=()=>{activeTab=name;renderHardware();if(name==="Network")draw()};$("tabs").append(b)});
+function renderHardware(){
+ $("network-page").hidden=activeTab!=="Network";$("hardware-page").hidden=activeTab==="Network";
+ [...$("tabs").children].forEach((b,i)=>{b.style.background=tabs[i]===activeTab?"#245d80":"#203447"});
+ if(activeTab==="Network")return;
+ $("hardware-title").textContent=activeTab;
+ $("hardware-time").textContent=hw.timestamp?"Sampled "+new Date(hw.timestamp*1000).toLocaleTimeString():"Waiting for collector";
+ const rows=hw[activeTab]||[];
+ $("hardware-cards").innerHTML=rows.length?rows.map((r,i)=>'<article class="card '+["blue","green","violet","amber"][i%4]+'"><div class="label">'+safe(r[0])+'</div><div style="font-size:1.4rem;font-weight:700;margin:10px 0;overflow-wrap:anywhere">'+safe(r[1])+'</div><p style="overflow-wrap:anywhere">'+safe(r[2])+'</p></article>').join(""):'<p>No readings available yet.</p>';
+}
+async function loadHardware(){try{const r=await fetch("/api/hardware",{cache:"no-store"});if(!r.ok)throw Error(r.status);hw=await r.json();renderHardware()}catch(e){$("hardware-time").textContent="Hardware collector unavailable"}}
+renderHardware();loadHardware();setInterval(loadHardware,5000);
