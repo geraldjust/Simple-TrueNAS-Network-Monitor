@@ -61,13 +61,41 @@ const tabs=["Network","Power","Hardware","PCIe Devices","Storage","Diagnostics"]
 let activeTab="Network",hw={};
 tabs.forEach((name,i)=>{const b=document.createElement("button");b.textContent=icons[i]+" "+name;b.style.cssText="padding:12px 16px;border:1px solid #38536b;border-radius:9px;background:#203447;color:#bde2ff;cursor:pointer;font:inherit";b.onclick=()=>{activeTab=name;renderHardware();if(name==="Network")draw()};$("tabs").append(b)});
 function renderHardware(){
- $("network-page").hidden=activeTab!=="Network";$("hardware-page").hidden=activeTab==="Network";
+ $("power-page").hidden=activeTab!=="Power";$("pci-filter").hidden=activeTab!=="PCIe Devices";$("network-page").hidden=activeTab!=="Network";$("hardware-page").hidden=activeTab==="Network";
  [...$("tabs").children].forEach((b,i)=>{b.style.background=tabs[i]===activeTab?"#245d80":"#203447"});
  if(activeTab==="Network")return;
  $("hardware-title").textContent=activeTab;
  $("hardware-time").textContent=hw.timestamp?"Sampled "+new Date(hw.timestamp*1000).toLocaleTimeString():"Waiting for collector";
- const rows=hw[activeTab]||[];
+ const rows=hw[activeTab==="PCIe Devices"&&$("pci-all").checked?"PCIe All":activeTab]||[];
+ if(activeTab==="Power"){ $("hardware-title").textContent="Motherboard voltages"; renderPSU(); drawPower(); }
  $("hardware-cards").innerHTML=rows.length?rows.map((r,i)=>'<article class="card '+["blue","green","violet","amber"][i%4]+'"><div class="label">'+safe(r[0])+'</div><div style="font-size:1.4rem;font-weight:700;margin:10px 0;overflow-wrap:anywhere">'+safe(r[1])+'</div><p style="overflow-wrap:anywhere">'+safe(r[2])+'</p></article>').join(""):'<p>No readings available yet.</p>';
 }
 async function loadHardware(){try{const r=await fetch("/api/hardware",{cache:"no-store"});if(!r.ok)throw Error(r.status);hw=await r.json();renderHardware()}catch(e){$("hardware-time").textContent="Hardware collector unavailable"}}
-renderHardware();loadHardware();setInterval(loadHardware,5000);
+
+
+let powerData=null;
+function cards(rows){return rows.map((r,i)=>'<article class="card '+["blue","amber","green","violet"][i%4]+'"><div class="label">'+safe(r[0])+'</div><div style="font-size:1.5rem;font-weight:700;margin:10px 0">'+safe(r[1])+'</div><p>'+safe(r[2])+'</p></article>').join("")}
+function renderPSU(){
+ const rows=hw.PSU||[];
+ $("psu-cards").innerHTML=cards(rows.length?rows:[["PSU telemetry","N/A","No native PMBus sensors exposed"]]);
+}
+function drawPower(){
+ if(activeTab!=="Power"||!powerData)return;
+ const p=powerData,c=p.current||{},fmt=(v,u)=>v==null?"N/A":Number(v).toFixed(u==="kWh"?4:1)+" "+u;
+ $("power-stats").innerHTML=cards([["Live power",fmt(c.watts,"W"),"DCMI system reading"],["Peak usage",fmt(p.peak,"W"),"Selected history"],["Average usage",fmt(p.average,"W"),"Mean of samples"],["Energy",fmt(p.energy,"kWh"),"Estimate over "+Math.round(p.covered/60)+" monitored minutes"]]);
+ $("power-status").textContent=c.error||("Last reading "+new Date(c.timestamp*1000).toLocaleTimeString());
+ const canvas=$("power-chart"),r=canvas.getBoundingClientRect(),d=devicePixelRatio||1,ctx=canvas.getContext("2d");
+ if(r.width<80||r.height<60)return;
+ canvas.width=r.width*d;canvas.height=r.height*d;ctx.scale(d,d);
+ const w=r.width,h=r.height,left=48,top=12,cw=w-left-12,ch=h-top-28,pts=p.points||[],max=Math.max(10,p.peak||0)*1.15;
+ ctx.font="11px system-ui";ctx.fillStyle="#91a6b9";ctx.textAlign="right";
+ for(let i=0;i<5;i++){const y=top+ch*i/4;ctx.strokeStyle="#314759";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-12,y);ctx.stroke();ctx.fillText((max*(4-i)/4).toFixed(0)+" W",left-5,y+4)}
+ if(pts.length<2){ctx.textAlign="center";ctx.fillText("Collecting power history…",w/2,h/2);return}
+ const first=pts[0].ts,last=pts[pts.length-1].ts;
+ for(const [key,color] of [["watts","#66baff"],["peak","#ffd17d"],["average","#4fe0aa"]]){
+ ctx.beginPath();pts.forEach((q,i)=>{const x=left+(q.ts-first)/Math.max(1,last-first)*cw,y=top+ch-q[key]/max*ch;if(!i||q.ts-pts[i-1].ts>20)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();}
+ ctx.textAlign="left";ctx.fillText(new Date(first*1000).toLocaleTimeString(),left,h-3);ctx.textAlign="right";ctx.fillText(new Date(last*1000).toLocaleTimeString(),w-12,h-3);
+}
+async function loadPower(){try{const r=await fetch("/api/power?seconds="+$("power-range").value);if(!r.ok)throw Error(r.status);powerData=await r.json();drawPower()}catch(e){$("power-status").textContent="Power API unavailable: "+e}}
+$("power-range").onchange=loadPower;$("pci-all").onchange=renderHardware;window.addEventListener("resize",drawPower);
+renderHardware();loadHardware();loadPower();setInterval(loadHardware,5000);setInterval(loadPower,5000);

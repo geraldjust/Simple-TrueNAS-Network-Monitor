@@ -4,7 +4,7 @@ def read(p, default="N/A"):
     try: return p.read_text().strip()
     except OSError: return default
 def collect():
-    out={"timestamp":int(time.time()),"Hardware":[],"Power":[],"Storage":[],"PCIe Devices":[],"Diagnostics":[]}
+    out={"timestamp":int(time.time()),"Hardware":[],"Power":[],"Storage":[],"PCIe Devices":[],"Diagnostics":[],"PSU":[],"PCIe All":[]}
     for d in Path("/sys/class/hwmon").glob("hwmon*"):
         name=read(d/"name")
         for p in sorted(d.glob("*_input")):
@@ -16,6 +16,7 @@ def collect():
             try: value=float(read(p))/scale
             except ValueError: continue
             tab="Storage" if name in ("nvme","drivetemp") else "Power" if kind in ("in","power","curr") else "Hardware"
+            if "pmbus" in (name+" "+str((d/"device"/"driver"/"module").resolve())).lower() or name.startswith(("dps","pws")): tab="PSU"
             out[tab].append([name+" · "+read(d/(stem+"_label"),stem),f"{value:.2f} {unit}",str(d.resolve())])
     for d in sorted(Path("/sys/bus/pci/devices").glob("*")):
         vendor=read(d/"vendor"); device=read(d/"device")
@@ -25,7 +26,8 @@ def collect():
         for p in d.glob("hwmon/hwmon*/temp*_input"):
             try: temps.append(f"{float(read(p))/1000:.1f} °C")
             except ValueError: pass
-        out["PCIe Devices"].append([d.name+" · "+name+" "+device,", ".join(temps) or "N/A",driver+" · "+read(d/"current_link_speed")+" · x"+read(d/"current_link_width")])
+        out["PCIe All"].append([d.name+" · "+name+" "+device,", ".join(temps) or "N/A",driver+" · "+read(d/"current_link_speed")+" · x"+read(d/"current_link_width")])
+    out["PCIe Devices"]=[r for r in out["PCIe All"] if any(x in r[2] for x in ("mlx5_core","lpfc","mpt3sas","nvme","igb","ixgbe","i40e","ice","bnxt","amdgpu","nvidia"))]
     for p in Path("/sys/class/block").glob("*"):
         if (p/"partition").exists() or p.name.startswith(("loop","ram","dm-")): continue
         if not (p/"device").exists(): continue
@@ -39,7 +41,7 @@ def collect():
             cols=[x.strip() for x in line.split("|")]
             if len(cols)<4: continue
             label,value,unit,status=cols[:4]
-            tab="Power" if unit.lower() in ("volts","watts","amps") or "psu" in label.lower() else "Hardware"
+            tab="PSU" if label.lower().startswith(("ps1","ps2","ps3","psu")) else "Power" if unit.lower() in ("volts","watts","amps") or "psu" in label.lower() else "Hardware"
             out[tab].append([label,value+" "+unit if value not in ("na","N/A") else "N/A","IPMI · "+status])
         out["Diagnostics"].append(["IPMI","Available","Sensor readings"])
     except (OSError,RuntimeError,subprocess.TimeoutExpired) as e:

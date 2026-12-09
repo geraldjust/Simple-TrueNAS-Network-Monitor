@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simple TrueNAS Network Monitor v1.1.0-dev: read-only Linux TCP monitor."""
+"""Simple TrueNAS Network Monitor v1.1.1-dev: read-only Linux TCP monitor."""
 import hardware
 import collections
 import json
@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.1.0-dev"
+VERSION = "1.1.1-dev"
 PORT = int(os.getenv("PORT", "8090"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
@@ -138,6 +138,33 @@ def sampler():
             with LOCK: STATE["error"] = str(exc)
         time.sleep(max(0.1, 1-(time.monotonic()-start)))
 
+POWER={"error":"Waiting for DCMI"}
+def power_sampler():
+    global POWER
+    while True:
+        try:
+            s=subprocess.run(["ipmitool","dcmi","power","reading"],capture_output=True,text=True,timeout=10,check=True).stdout
+            if not re.search(r"Power reading state is:\s*activated\b",s,re.I): raise RuntimeError("DCMI inactive")
+            w=float(re.search(r"Instantaneous power reading:\s*(\d+(?:\.\d+)?)",s).group(1))
+            now=int(time.time())
+            with sqlite3.connect(DB,timeout=5) as db:
+                db.execute("INSERT OR REPLACE INTO power_history VALUES (?,?)",(now,w))
+                db.execute("DELETE FROM power_history WHERE ts<?",(now-86400,))
+            POWER={"watts":w,"timestamp":now}
+        except Exception as e: POWER={"error":str(e)}
+        time.sleep(5)
+
+def power_history(seconds):
+    with sqlite3.connect(DB,timeout=5) as db:
+        rows=db.execute("SELECT ts,watts FROM power_history WHERE ts>=? ORDER BY ts",(int(time.time())-seconds,)).fetchall()
+    points=[]; total=0; peak=0; energy=0; covered=0
+    for i,(ts,w) in enumerate(rows):
+        total+=w; peak=max(peak,w)
+        if i and 0<ts-rows[i-1][0]<=20:
+            dt=ts-rows[i-1][0]; energy+=(w+rows[i-1][1])*dt/7200000; covered+=dt
+        points.append({"ts":ts,"watts":w,"peak":peak,"average":total/(i+1)})
+    return {"points":points,"current":POWER,"peak":peak if rows else None,"average":total/len(rows) if rows else None,"energy":energy if covered else None,"covered":covered}
+
 HW = {}
 def hardware_sampler():
     global HW
@@ -149,6 +176,10 @@ def hardware_sampler():
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/power":
+            try: seconds=min(86400,max(60,int(parse_qs(parsed.query).get("seconds",["300"])[0])))
+            except ValueError: seconds=300
+            return self.send_payload(json.dumps(power_history(seconds)).encode(),"application/json; charset=utf-8")
         if parsed.path == "/api/hardware":
             return self.send_payload(json.dumps(HW).encode(), "application/json; charset=utf-8")
         if parsed.path == "/api/state":
@@ -183,6 +214,9 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     setup_db()
+    with sqlite3.connect(DB) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS power_history (ts INTEGER PRIMARY KEY, watts REAL NOT NULL)")
+    threading.Thread(target=power_sampler,daemon=True).start()
     threading.Thread(target=hardware_sampler, daemon=True).start()
     threading.Thread(target=sampler, daemon=True).start()
     print(f"Simple TrueNAS Network Monitor v{VERSION} on :{PORT}", flush=True)

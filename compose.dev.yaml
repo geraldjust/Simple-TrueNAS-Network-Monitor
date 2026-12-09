@@ -1,6 +1,6 @@
 services:
   network-monitor:
-    image: ghcr.io/geraldjust/simple-truenas-network-monitor:1.1.0-dev
+    image: ghcr.io/geraldjust/simple-truenas-network-monitor:1.1.1-dev
     container_name: simple-truenas-network-monitor
     network_mode: host
     pid: host

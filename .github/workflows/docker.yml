@@ -1,7 +1,7 @@
 name: Build and publish Docker image
 on:
   push:
-    branches: [main, v1.1.0-dev]
+    branches: [main, v1.1.0-dev, v1.1.1-dev]
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -26,6 +26,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=1.1.0-dev,enable=${{ github.ref == 'refs/heads/v1.1.0-dev' }}
+            type=raw,value=1.1.1-dev,enable=${{ github.ref == 'refs/heads/v1.1.1-dev' }}
             type=ref,event=tag
       - uses: docker/build-push-action@v6
         with:
